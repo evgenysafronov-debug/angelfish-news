@@ -31,7 +31,8 @@ def rewrite(item):
         "content-type": "application/json"})
     with urllib.request.urlopen(req, timeout=60) as r:
         data = json.loads(r.read())
-    return parse_reply(data["content"][0]["text"])
+    text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+    return parse_reply(text)
 
 
 def parse_reply(text):
