@@ -1,0 +1,174 @@
+"""Постоянная работа на сервере: python -m bot.server
+Превью 3 свежих постов в «Избранное»: python -m bot.server preview"""
+import asyncio, io, logging, sys
+from datetime import datetime, timedelta, timezone
+from telethon import TelegramClient
+from . import config, llm, sources, store, style
+
+log = logging.getLogger("fish")
+MSK = timezone(timedelta(hours=3))
+
+
+class Bot:
+    def __init__(self, client, preview=False):
+        self.client, self.preview = client, preview
+        self.st = store.load()
+        self.queue = asyncio.Queue()
+        self.last_post = 0.0
+        self.channel_username = config.CHANNEL.lstrip("@") if config.CHANNEL.startswith("@") else ""
+
+    # ---------- сбор ----------
+    def _accept(self, src, uid, date, first):
+        if uid in self.st["seen"]:
+            return False
+        self.st["seen"].append(uid)
+        if first:
+            return False
+        return date is None or datetime.now(timezone.utc) - date <= timedelta(hours=config.MAX_AGE_HOURS)
+
+    async def poll_tg(self, src):
+        first = src["id"] not in self.st["init"] and not self.preview
+        msgs = await self.client.get_messages(src["chat"], limit=10 if not self.preview else 3)
+        for m in reversed(msgs):
+            text = (m.message or "").strip()
+            uid = f"{src['id']}:{m.id}"
+            if self.preview:
+                if not m.fwd_from and len(text) >= 80:
+                    await self.queue.put(self._tg_item(src, m, text))
+                continue
+            if not self._accept(src, uid, m.date, first) or m.fwd_from or len(text) < 80:
+                continue
+            await self.queue.put(self._tg_item(src, m, text))
+        if first:
+            self.st["init"].append(src["id"]); store.save(self.st)
+
+    def _tg_item(self, src, m, text):
+        title = text.split("\n", 1)[0][:200]
+        return {"uid": f"{src['id']}:{m.id}", "source_name": src["name"], "lang": src["lang"], "title": title,
+                "text": text, "url": f"https://t.me/{src['chat']}/{m.id}", "msg": m if m.photo else None}
+
+    async def poll_rss(self, src):
+        first = src["id"] not in self.st["init"] and not self.preview
+        page = await asyncio.to_thread(sources.fetch, src["url"])
+        items = sorted(sources.parse_rss(page, src), key=lambda x: x["date"] or datetime.now(timezone.utc))
+        if self.preview:
+            items = items[-1:]
+        for it in items:
+            if self.preview or self._accept(src, it["uid"], it["date"], first):
+                it["msg"] = None
+                await self.queue.put(it)
+        if first:
+            self.st["init"].append(src["id"]); store.save(self.st)
+
+    async def watcher(self, src):
+        every = config.TG_POLL_SEC if src["kind"] == "tg" else config.RSS_POLL_SEC
+        while True:
+            try:
+                await (self.poll_tg(src) if src["kind"] == "tg" else self.poll_rss(src))
+            except Exception as e:
+                log.warning("[%s] ошибка: %s", src["id"], e)
+            await asyncio.sleep(every)
+
+    # ---------- публикация ----------
+    async def build(self, item):
+        if store.is_dup(item["title"], self.st["titles"]):
+            log.info("дубль: %s", item["title"][:70]); return None
+        try:
+            rw = await asyncio.to_thread(llm.rewrite, item) or llm.fallback(item)
+        except Exception as e:
+            log.warning("ИИ недоступен (%s)", e)
+            rw = llm.fallback(item)
+        self.st["titles"].append(item["title"])
+        if rw["skip"]:
+            log.info("пропуск: %s", item["title"][:70]); return None
+        if rw["title"] and store.is_dup(rw["title"], self.st["titles"][:-1]):
+            return None
+        self.st["titles"].append(rw["title"] or item["title"])
+        return rw["title"] or item["title"], style.render(rw["post"]) + style.footer(item)
+
+    async def photo(self, item):
+        try:
+            if item.get("msg"):
+                data = await self.client.download_media(item["msg"], bytes)
+            else:
+                url = await asyncio.to_thread(sources.og_image, item["url"])
+                data = await asyncio.to_thread(sources.download, url) if url else None
+            if data:
+                f = io.BytesIO(data); f.name = "photo.jpg"
+                return f
+        except Exception as e:
+            log.info("без фото: %s", e)
+        return None
+
+    async def send(self, text, photo=None):
+        target = "me" if (config.DRY_RUN or self.preview) else config.CHANNEL
+        if photo:
+            try:
+                return await self.client.send_file(target, photo, caption=text, parse_mode="html")
+            except Exception as e:
+                log.info("фото не отправилось (%s), шлю текстом", e)
+        return await self.client.send_message(target, text, parse_mode="html", link_preview=False)
+
+    async def publisher(self):
+        while True:
+            item = await self.queue.get()
+            try:
+                built = await self.build(item)
+                if built:
+                    wait = config.MIN_GAP_SEC - (asyncio.get_running_loop().time() - self.last_post)
+                    if wait > 0 and not self.preview:
+                        await asyncio.sleep(wait)
+                    title, text = built
+                    msg = await self.send(text, await self.photo(item))
+                    self.last_post = asyncio.get_running_loop().time()
+                    self.today().append({"title": title, "url": item["url"], "mid": msg.id})
+                    log.info("опубликовано: %s", title)
+                if not self.preview:
+                    store.save(self.st)
+            except Exception as e:
+                log.exception("не удалось опубликовать: %s", e)
+            finally:
+                self.queue.task_done()
+
+    def today(self):
+        day = datetime.now(MSK).date().isoformat()
+        if self.st["day"] != day:
+            self.st["day"], self.st["today"] = day, []
+        return self.st["today"]
+
+    async def digest_loop(self):
+        while True:
+            now = datetime.now(MSK)
+            posts = self.today()
+            if (now.hour >= config.DIGEST_HOUR_MSK and self.st["digest_day"] != now.date().isoformat()
+                    and len(posts) >= config.DIGEST_MIN_ITEMS):
+                await self.send(style.digest(now.date(), posts[-10:], self.channel_username))
+                self.st["digest_day"] = now.date().isoformat(); store.save(self.st)
+                log.info("дайджест отправлен")
+            await asyncio.sleep(60)
+
+
+async def run(preview=False):
+    client = TelegramClient(config.SESSION, config.API_ID, config.API_HASH)
+    await client.connect()
+    if not await client.is_user_authorized():
+        sys.exit("Сначала войди в аккаунт: python -m bot.login")
+    bot = Bot(client, preview)
+    if preview:
+        for src in config.SOURCES:
+            try:
+                await (bot.poll_tg(src) if src["kind"] == "tg" else bot.poll_rss(src))
+            except Exception as e:
+                log.warning("[%s] ошибка: %s", src["id"], e)
+        pub = asyncio.create_task(bot.publisher())
+        await bot.queue.join(); pub.cancel()
+        print("Готово: посты в «Избранном»"); return
+    log.info("старт, канал %s%s", config.CHANNEL, " (DRY_RUN → Избранное)" if config.DRY_RUN else "")
+    tasks = [bot.watcher(s) for s in config.SOURCES] + [bot.publisher(), bot.digest_loop()]
+    await asyncio.gather(*tasks)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%d.%m %H:%M:%S")
+    logging.getLogger("telethon").setLevel(logging.WARNING)
+    asyncio.run(run(preview="preview" in sys.argv[1:]))
