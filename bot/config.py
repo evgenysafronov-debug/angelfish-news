@@ -1,25 +1,46 @@
-"""Настройки канала. Меняй здесь источники, расписание и оформление."""
+"""Настройки. Секреты — в файле .env рядом с проектом (см. .env.example)."""
 import os
 
-BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
-CHANNEL_ID = os.environ.get("CHANNEL_ID", "")          # @username канала или -100...
-CHANNEL_USERNAME = CHANNEL_ID.lstrip("@") if CHANNEL_ID.startswith("@") else ""
-ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
-LLM_MODEL = os.environ.get("LLM_MODEL", "claude-haiku-5-5")
-DRY_RUN = os.environ.get("DRY_RUN", "") == "1"         # 1 = ничего не постить, только печатать
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-MAX_PER_RUN = int(os.environ.get("MAX_PER_RUN", "1"))  # сколько новостей за один запуск
-MAX_AGE_HOURS = 30                                     # старее — не публикуем
-DIGEST_HOUR_MSK = 19                                   # после этого часа выходит дайджест дня
+
+def _load_env():
+    path = os.path.join(ROOT, ".env")
+    if os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"'))
+
+
+_load_env()
+env = lambda k, d="": os.environ.get(k, d).strip()
+
+API_ID = int(env("TG_API_ID", "0") or 0)          # my.telegram.org → API development tools
+API_HASH = env("TG_API_HASH")
+CHANNEL = env("CHANNEL_ID")                        # @username канала, куда постим
+ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY")
+LLM_MODEL = env("LLM_MODEL", "claude-sonnet-5-5")
+DRY_RUN = env("DRY_RUN") == "1"                    # 1 = посты уходят в «Избранное», а не в канал
+
+DATA = os.path.join(ROOT, "data")
+SESSION = os.path.join(DATA, "account")            # файл входа в аккаунт (никому не передавать)
+STATE = os.path.join(DATA, "state.json")
+
+TG_POLL_SEC = 20          # как часто проверять Telegram-источники
+RSS_POLL_SEC = 60         # как часто проверять сайты
+MIN_GAP_SEC = 45          # минимальная пауза между постами
+MAX_AGE_HOURS = 6         # старее — не публикуем
+DIGEST_HOUR_MSK = 20      # после этого часа — дайджест дня
 DIGEST_MIN_ITEMS = 3
 
-SITE_BUTTON = ("🐟 Ангелфиш — рыба оптом", "https://angelfish.ru")
+SITE = ("Ангелфиш", "https://angelfish.ru")
 
-# kind: rss — RSS-лента; tg — публичный Telegram-канал (читается через t.me/s/...)
 SOURCES = [
-    {"id": "fishnews", "name": "Fishnews",        "kind": "rss", "url": "https://fishnews.ru/rss", "lang": "ru"},
-    {"id": "polka",    "name": "Рыбная полка",    "kind": "tg",  "url": "https://t.me/s/rybhoz_channel", "lang": "ru"},
-    {"id": "soyuz",    "name": "Рыбный союз",     "kind": "tg",  "url": "https://t.me/s/fish_union", "lang": "ru"},
-    {"id": "rybfront", "name": "Рыбфронт",        "kind": "tg",  "url": "https://t.me/s/Ribfront", "lang": "ru"},
+    {"id": "polka",    "name": "Рыбная полка",      "kind": "tg",  "chat": "rybhoz_channel", "lang": "ru"},
+    {"id": "soyuz",    "name": "Рыбный союз",       "kind": "tg",  "chat": "fish_union",     "lang": "ru"},
+    {"id": "rybfront", "name": "Рыбфронт",          "kind": "tg",  "chat": "Ribfront",       "lang": "ru"},
+    {"id": "fishnews", "name": "Fishnews",          "kind": "rss", "url": "https://fishnews.ru/rss", "lang": "ru"},
     {"id": "ucn",      "name": "Undercurrent News", "kind": "rss", "url": "https://www.undercurrentnews.com/feed/", "lang": "en"},
 ]
