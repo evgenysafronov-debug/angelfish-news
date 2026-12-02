@@ -39,7 +39,9 @@ def fallback(item):
     """Без ключа ИИ: русские источники — заголовок + короткая выдержка; английские пропускаем."""
     if item["lang"] != "ru":
         return {"skip": True}
-    text = item["text"] if item["text"] != item["title"] else ""
+    text = item["text"]
+    if text.startswith(item["title"]):
+        text = text[len(item["title"]):].strip()
     cut = text[:260].rsplit(" ", 1)[0] + "…" if len(text) > 260 else text
     return {"skip": False, "title": item["title"][:120], "body": cut or item["title"], "tag": "рынок"}
 
