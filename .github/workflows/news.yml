@@ -1,0 +1,38 @@
+name: Рыбные новости
+
+on:
+  schedule:
+    - cron: "17 4-18 * * *"   # каждый час с 07:17 до 21:17 по Москве
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Пробный запуск без публикации (1 = да)"
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency: news
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Собрать и опубликовать
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHANNEL_ID: ${{ secrets.CHANNEL_ID }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: python -m bot.main
+      - name: Сохранить состояние
+        if: ${{ inputs.dry_run != '1' }}
+        run: |
+          git config user.name "news-bot"
+          git config user.email "news-bot@users.noreply.github.com"
+          git add state.json
+          git diff --cached --quiet || git commit -m "state" && git push
