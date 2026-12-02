@@ -1,22 +1,26 @@
-# Рыбные новости — автопостинг в Telegram-канал
+# Рыбные новости — канал Ангелфиш
 
-Бот раз в час собирает новости из Fishnews, «Рыбной полки», «Рыбного союза», «Рыбфронта» и Undercurrent News,
-пересказывает их по-русски своими словами, публикует в канал со ссылкой на источник, а вечером выпускает дайджест дня.
-Работает на GitHub Actions — сервер не нужен.
+Бот работает на сервере и публикует новости **через 20–60 секунд** после источника — от твоего аккаунта,
+в стиле @salomol_crypto: премиум-эмодзи, ЗАГОЛОВОК КАПСОМ, ключевое жирным, фото из источника.
+Вечером (после 20:00 МСК) — дайджест дня.
 
-## Запуск (10 минут)
-1. **Канал.** Создай публичный канал в Telegram (например `@angelfish_news`).
-2. **Бот.** В @BotFather: `/newbot` → скопируй токен. Добавь бота в канал администратором с правом публикации.
-3. **Ключ ИИ.** На console.anthropic.com создай API-ключ (нужен для пересказа и перевода).
-4. **GitHub.** Создай приватный репозиторий и загрузи в него все файлы из этой папки.
-5. **Секреты.** Settings → Secrets and variables → Actions → New repository secret:
-   - `BOT_TOKEN` — токен от BotFather
-   - `CHANNEL_ID` — `@username` канала
-   - `ANTHROPIC_API_KEY` — ключ ИИ
-6. **Проверка.** Actions → «Рыбные новости» → Run workflow, в поле dry_run поставь `1` — в логе появится готовый пост без публикации.
-   Затем Run workflow с пустым полем — первый пост выйдет в канал. Дальше всё идёт само.
+Источники: Рыбная полка, Рыбный союз, Рыбфронт (Telegram, проверка каждые 20 с), Fishnews и Undercurrent News (сайты, каждые 60 с).
 
-## Настройка
-Всё в `bot/config.py`: список источников, сколько постов за запуск (`MAX_PER_RUN`), час дайджеста, кнопка сайта.
-Расписание — строка `cron` в `.github/workflows/news.yml` (время в UTC).
-Новый Telegram-канал как источник: `{"id": "...", "name": "...", "kind": "tg", "url": "https://t.me/s/<username>", "lang": "ru"}`.
+## Установка
+1. Купи VPS с Ubuntu 22/24 (1 ГБ RAM хватит).
+2. На my.telegram.org → API development tools получи `api_id` и `api_hash`.
+3. В консоли сервера:
+   ```
+   curl -sLO https://raw.githubusercontent.com/evgenysafronov-debug/angelfish-news/main/install.sh && bash install.sh
+   ```
+4. `nano /opt/angelfish-news/.env` — заполни ключи (DRY_RUN=1 оставь для проверки).
+5. `cd /opt/angelfish-news && .venv/bin/python -m bot.login` — телефон, код из Telegram, пароль 2FA.
+6. `.venv/bin/python -m bot.server preview` — 3 свежих поста придут тебе в «Избранное».
+7. Нравится → в `.env` поставь `DRY_RUN=` (пусто) и запусти: `systemctl enable --now angelfish-news`.
+
+Логи: `journalctl -u angelfish-news -f` · перезапуск: `systemctl restart angelfish-news`
+
+## Важно
+- Премиум-эмодзи работают, только если у аккаунта есть Telegram Premium.
+- Файл `data/account.session` = доступ к твоему аккаунту. Никому не передавай.
+- Настройки (источники, частота, час дайджеста) — `bot/config.py`. Эмодзи и подпись — `bot/style.py`.
