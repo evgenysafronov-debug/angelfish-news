@@ -1,78 +1,101 @@
-import json, os, sys, tempfile, unittest
+import asyncio, os, sys, tempfile, unittest
 from datetime import datetime, timedelta, timezone
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-os.environ["DRY_RUN"] = "1"
-os.environ["CHANNEL_ID"] = "@test_fish"
-from bot import config, llm, main, sources, telegram
-
-NOW = datetime(2026, 11, 26, 17, 0, tzinfo=timezone.utc)   # 20:00 МСК
-RSS = """<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>t</title>
-<item><title>Вылов минтая вырос на 5%</title><link>https://fishnews.ru/news/1</link><guid>https://fishnews.ru/news/1</guid>
-<description>&lt;p&gt;Рыбаки добыли 1,9 млн тонн минтая.&lt;/p&gt;</description><pubDate>Thu, 26 Nov 2026 18:09:47 +1000</pubDate></item>
-<item><title>Старая новость</title><link>https://fishnews.ru/news/0</link><guid>g0</guid>
-<description>x</description><pubDate>Mon, 02 Nov 2026 10:00:00 +1000</pubDate></item></channel></rss>"""
-LONG = "Оптовые цены на сельдь снизились на 7% за месяц.<br/>Причина — рост предложения с Дальнего Востока и слабый спрос переработчиков, <b>сообщает</b> аналитический центр. <div class=\"x\">вложенный блок</div> Продолжение текста о ценах."
-TG = f"""<div class="tgme_widget_message_wrap js-widget_message_wrap"><div class="tgme_widget_message" data-post="fish_union/100">
-<div class="tgme_widget_message_text js-message_text" dir="auto">{LONG}</div>
-<time datetime="2026-11-26T10:00:00+00:00" class="time">13:00</time></div></div>
-<div class="tgme_widget_message_wrap"><div class="tgme_widget_message" data-post="fish_union/101">
-<div class="tgme_widget_message_forwarded_from">Forwarded</div>
-<div class="tgme_widget_message_text" dir="auto">{LONG}</div></div></div>
-<div class="tgme_widget_message_wrap"><div class="tgme_widget_message" data-post="fish_union/102">
-<div class="tgme_widget_message_text" dir="auto">Коротко</div></div></div>"""
-SRC_RSS = {"id": "fishnews", "name": "Fishnews", "kind": "rss", "lang": "ru"}
-SRC_TG = {"id": "soyuz", "name": "Рыбный союз", "kind": "tg", "lang": "ru"}
+from types import SimpleNamespace
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from bot import config, llm, sources, store, style, server
+from telethon.extensions import html as tl_html
 
 
-class T(unittest.TestCase):
-    def test_rss(self):
-        it = sources.parse_rss(RSS, SRC_RSS)
-        self.assertEqual(len(it), 2)
-        self.assertEqual(it[0]["text"], "Рыбаки добыли 1,9 млн тонн минтая.")
-        self.assertEqual(it[0]["date"].utcoffset(), timedelta(hours=10))
+class Style(unittest.TestCase):
+    def test_render_emoji_and_tags(self):
+        out = style.render('{bolt} <b>КВОТЫ НА КРАБА</b>\n\nЦена <b>1 300 ₽/кг</b> {shock}\n<blockquote>а & б</blockquote>')
+        self.assertIn('<tg-emoji emoji-id="5305663896357478183">⚡️</tg-emoji>', out)
+        self.assertIn("<b>1 300 ₽/кг</b>", out)
+        self.assertIn("а &amp; б", out)
+        text, ents = tl_html.parse(out)
+        self.assertEqual({type(e).__name__ for e in ents},
+                         {"MessageEntityCustomEmoji", "MessageEntityBold", "MessageEntityBlockquote"})
 
-    def test_tg(self):
-        it = sources.parse_tg(TG, SRC_TG)
-        self.assertEqual(len(it), 1)                      # репост и короткий пост отброшены
-        self.assertEqual(it[0]["url"], "https://t.me/fish_union/100")
-        self.assertIn("вложенный блок", it[0]["text"])
-        self.assertIn("Продолжение текста", it[0]["text"])
-        self.assertEqual(it[0]["title"], "Оптовые цены на сельдь снизились на 7% за месяц.")
+    def test_render_strips_bad(self):
+        out = style.render('<script>x</script> <b>ok {nope}')
+        self.assertNotIn("<script>", out); self.assertNotIn("<b>", out); self.assertNotIn("{nope}", out)
 
-    def test_dup(self):
-        self.assertTrue(main.is_dup("Вылов минтая в России вырос на 5%", ["Вылов минтая вырос на 5% в России"]))
-        self.assertFalse(main.is_dup("Цены на сельдь снизились", ["Вылов минтая вырос на 5%"]))
+    def test_footer_and_digest(self):
+        f = style.footer({"url": "https://t.me/a/1?x=1&y=2", "source_name": "A&B"})
+        self.assertIn("x=1&amp;y=2", f)
+        d = style.digest(datetime(2026, 12, 2).date(), [{"title": "Минтай +5%", "url": "u", "mid": 7}], "fishchan")
+        self.assertIn("ГЛАВНОЕ ЗА 2 ДЕКАБРЯ", d); self.assertIn("https://t.me/fishchan/7", d)
+        tl_html.parse(d)
 
-    def test_llm_parse(self):
-        r = llm.parse_reply('```json\n{"skip": false, "title": "Минтай: +5%", "body": "Текст.", "tag": "#вылов"}\n```')
-        self.assertEqual(r["tag"], "вылов")
+
+class Logic(unittest.TestCase):
+    def test_parse_reply(self):
+        r = llm.parse_reply('```json\n{"skip": false, "title": "Минтай", "post": "{fire} <b>МИНТАЙ</b>"}\n```')
+        self.assertEqual(r["title"], "Минтай")
         self.assertTrue(llm.parse_reply('{"skip": true}')["skip"])
 
-    def test_html_escape(self):
-        txt = telegram.post_text({"url": "https://a.b/?x=1&y=2", "source_name": "A&B"},
-                                 {"title": "5 < 6", "body": "a & b", "tag": "цены"})
-        self.assertIn("5 &lt; 6", txt); self.assertIn("x=1&amp;y=2", txt)
+    def test_fallback(self):
+        r = llm.fallback({"lang": "ru", "title": "Цены выросли", "text": "Цены выросли\nНа 5%."})
+        self.assertTrue(r["post"].startswith("{alert} <b>ЦЕНЫ ВЫРОСЛИ</b>"))
+        self.assertTrue(llm.fallback({"lang": "en", "title": "x", "text": "x"})["skip"])
 
-    def test_run(self):
+    def test_dup(self):
+        self.assertTrue(store.is_dup("Вылов минтая в России вырос на 5%", ["Вылов минтая вырос на 5% в России"]))
+        self.assertFalse(store.is_dup("Цены на сельдь снизились", ["Вылов минтая вырос"]))
+
+
+class FakeClient:
+    def __init__(self, msgs):
+        self.msgs, self.sent = msgs, []
+
+    async def get_messages(self, chat, limit=10):
+        return list(reversed(self.msgs.get(chat, [])))[:limit][::-1][::-1]
+
+    async def send_message(self, target, text, **kw):
+        self.sent.append((target, text)); return SimpleNamespace(id=len(self.sent))
+
+    async def send_file(self, target, f, caption="", **kw):
+        self.sent.append((target, caption)); return SimpleNamespace(id=len(self.sent))
+
+    async def download_media(self, m, kind):
+        return b"img"
+
+
+def msg(i, text, mins=1, fwd=None, photo=None):
+    return SimpleNamespace(id=i, message=text, date=datetime.now(timezone.utc) - timedelta(minutes=mins),
+                           fwd_from=fwd, photo=photo)
+
+
+LONG = "Экспорт крабов в Китай обновил рекорд по итогам октября. " * 3
+
+
+class Flow(unittest.TestCase):
+    def test_first_run_then_new(self):
         with tempfile.TemporaryDirectory() as d:
-            main.STATE = os.path.join(d, "s.json")
-            pages = {"rss": RSS, "tg": TG}
-            sources.fetch = lambda url, timeout=25: pages["rss" if "rss" in url else "tg"]
-            config.SOURCES = [dict(SRC_RSS, url="x/rss"), dict(SRC_TG, url="x/tg")]
-            config.MAX_PER_RUN, config.DIGEST_MIN_ITEMS = 1, 2
-            sent = []
-            telegram.send = lambda text, buttons=None: sent.append(text) or len(sent)
-            self.assertEqual(main.run(NOW), 1)            # первый запуск: 1 пост, остальное прочитано
-            st = json.load(open(main.STATE, encoding="utf-8"))
-            self.assertEqual(len(st["seen"]), 3)
-            self.assertEqual(main.run(NOW), 0)            # повтор ничего не дублирует
-            # новая запись на следующем запуске → пост + дайджест (2 новости, после 19:00 МСК)
-            pages["tg"] = TG.replace("fish_union/100", "fish_union/200").replace("Оптовые цены на сельдь снизились на 7% за месяц", "Экспорт крабов в Китай обновил рекорд по итогам октября")
-            self.assertEqual(main.run(NOW), 1)
-            self.assertIn("Рыбный дайджест · 26 ноября", sent[-1])
-            self.assertIn("https://t.me/test_fish/", sent[-1])
-            n = len(sent); main.run(NOW)
-            self.assertEqual(len(sent), n)                # дайджест один раз в день
+            config.STATE, config.DATA = os.path.join(d, "s.json"), d
+            config.CHANNEL, config.DRY_RUN, config.MIN_GAP_SEC = "@fishchan", False, 0
+            src = {"id": "soyuz", "name": "Рыбный союз", "kind": "tg", "chat": "fish_union", "lang": "ru"}
+            client = FakeClient({"fish_union": [msg(1, LONG), msg(2, "коротко")]})
+            llm.rewrite = lambda item: {"skip": False, "title": item["title"][:40], "post": "{fire} <b>КРАБ</b>\n\nрекорд"}
+
+            async def scenario():
+                bot = server.Bot(client)
+                await bot.poll_tg(src)                     # первый запуск: всё старое помечено прочитанным
+                self.assertEqual(bot.queue.qsize(), 0)
+                client.msgs["fish_union"].append(msg(3, "Цены на сельдь снизились на 7% за месяц. " * 3, photo=True))
+                client.msgs["fish_union"].append(msg(4, LONG, fwd=True))   # репост — пропуск
+                await bot.poll_tg(src)
+                self.assertEqual(bot.queue.qsize(), 1)
+                pub = asyncio.create_task(bot.publisher())
+                await bot.queue.join(); pub.cancel()
+                await bot.poll_tg(src)                     # повтор не дублирует
+                self.assertEqual(bot.queue.qsize(), 0)
+            asyncio.run(scenario())
+            self.assertEqual(len(client.sent), 1)
+            target, text = client.sent[0]
+            self.assertEqual(target, "@fishchan")
+            self.assertIn('emoji-id="5388561073022476329"', text)
+            self.assertIn("https://t.me/fish_union/3", text)
 
 
 if __name__ == "__main__":
