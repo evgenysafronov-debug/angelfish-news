@@ -89,3 +89,21 @@ def collect(sources, log=print):
             log(f"[{src['id']}] ошибка: {e}")
             items.append([])
     return items
+
+
+def og_image(url):
+    """Картинка статьи (og:image) для RSS-новостей."""
+    try:
+        page = fetch(url, timeout=15)
+    except Exception:
+        return None
+    m = (re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', page)
+         or re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image', page))
+    return html.unescape(m.group(1)) if m else None
+
+
+def download(url, limit=10_000_000):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        data = r.read(limit + 1)
+    return data if len(data) <= limit else None
