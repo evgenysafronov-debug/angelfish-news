@@ -22,7 +22,8 @@ API_HASH = env("TG_API_HASH")
 CHANNEL = env("CHANNEL_ID")                        # @username канала, куда постим
 ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY")
 LLM_MODEL = env("LLM_MODEL", "claude-sonnet-5-5")
-DRY_RUN = env("DRY_RUN") == "1"                    # 1 = посты уходят в «Избранное», а не в канал
+DRY_RUN = env("DRY_RUN") == "1"                    # 1 = посты уходят в группу проверки (или «Избранное»), а не в канал
+PREVIEW_CHAT = env("PREVIEW_CHAT")                 # группа для проверки: @username, ссылка или точное название
 
 DATA = os.path.join(ROOT, "data")
 SESSION = os.path.join(DATA, "account")            # файл входа в аккаунт (никому не передавать)
