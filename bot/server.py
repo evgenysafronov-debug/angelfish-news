@@ -16,6 +16,7 @@ class Bot:
         self.queue = asyncio.Queue()
         self.last_post = 0.0
         self.channel_username = config.CHANNEL.lstrip("@") if config.CHANNEL.startswith("@") else ""
+        self.review = "me"
 
     # ---------- сбор ----------
     def _accept(self, src, uid, date, first):
@@ -101,7 +102,7 @@ class Bot:
         return None
 
     async def send(self, text, photo=None):
-        target = "me" if (config.DRY_RUN or self.preview) else config.CHANNEL
+        target = self.review if (config.DRY_RUN or self.preview) else config.CHANNEL
         if photo:
             try:
                 return await self.client.send_file(target, photo, caption=text, parse_mode="html")
@@ -148,12 +149,28 @@ class Bot:
             await asyncio.sleep(60)
 
 
+async def review_target(client):
+    """Куда слать посты в режиме проверки: группа из PREVIEW_CHAT или «Избранное»."""
+    name = config.PREVIEW_CHAT
+    if not name:
+        return "me"
+    if name.startswith(("@", "http", "t.me")) or name.lstrip("-").isdigit():
+        return int(name) if name.lstrip("-").isdigit() else name
+    async for d in client.iter_dialogs():
+        if (d.name or "").strip().lower() == name.strip().lower():
+            log.info("группа проверки: %s", d.name)
+            return d.entity
+    log.warning("группа «%s» не найдена, шлю в «Избранное»", name)
+    return "me"
+
+
 async def run(preview=False):
     client = TelegramClient(config.SESSION, config.API_ID, config.API_HASH)
     await client.connect()
     if not await client.is_user_authorized():
         sys.exit("Сначала войди в аккаунт: python -m bot.login")
     bot = Bot(client, preview)
+    bot.review = await review_target(client)
     if preview:
         for src in config.SOURCES:
             try:
@@ -163,7 +180,7 @@ async def run(preview=False):
         pub = asyncio.create_task(bot.publisher())
         await bot.queue.join(); pub.cancel()
         print("Готово: посты в «Избранном»"); return
-    log.info("старт, канал %s%s", config.CHANNEL, " (DRY_RUN → Избранное)" if config.DRY_RUN else "")
+    log.info("старт, канал %s%s", config.CHANNEL, " (проверка: посты идут в группу/«Избранное»)" if config.DRY_RUN else "")
     tasks = [bot.watcher(s) for s in config.SOURCES] + [bot.publisher(), bot.digest_loop()]
     await asyncio.gather(*tasks)
 
