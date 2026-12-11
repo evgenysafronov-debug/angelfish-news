@@ -61,11 +61,44 @@ class Bot:
         if first:
             self.st["init"].append(src["id"]); store.save(self.st)
 
+    async def poll_html(self, src):
+        first = src["id"] not in self.st["init"] and not self.preview
+        page = await asyncio.to_thread(sources.fetch, src["url"])
+        links = sources.list_links(page, src)
+        if not links:
+            log.warning("[%s] на странице не нашлось ссылок на новости", src["id"])
+        if self.preview:
+            links = links[:1]
+        for url in reversed(links):                      # сначала более старые
+            uid = f"{src['id']}:{url}"
+            if not self.preview:
+                if uid in self.st["seen"]:
+                    continue
+                self.st["seen"].append(uid)
+                if first:
+                    continue                             # первый запуск: старое только запоминаем
+            try:
+                art = sources.parse_article(await asyncio.to_thread(sources.fetch, url), url, src)
+            except Exception as e:
+                log.info("[%s] статья не открылась: %s", src["id"], e); continue
+            if not art["title"]:
+                continue
+            if art["date"] and datetime.now(timezone.utc) - art["date"] > timedelta(hours=config.MAX_AGE_HOURS):
+                continue
+            art["msg"] = None
+            await self.queue.put(art)
+        if first:
+            self.st["init"].append(src["id"]); store.save(self.st)
+
+    async def poll(self, src):
+        kind = src["kind"]
+        return await (self.poll_tg(src) if kind == "tg" else self.poll_rss(src) if kind == "rss" else self.poll_html(src))
+
     async def watcher(self, src):
-        every = config.TG_POLL_SEC if src["kind"] == "tg" else config.RSS_POLL_SEC
+        every = {"tg": config.TG_POLL_SEC, "rss": config.RSS_POLL_SEC}.get(src["kind"], config.HTML_POLL_SEC)
         while True:
             try:
-                await (self.poll_tg(src) if src["kind"] == "tg" else self.poll_rss(src))
+                await self.poll(src)
             except Exception as e:
                 log.warning("[%s] ошибка: %s", src["id"], e)
             await asyncio.sleep(every)
@@ -92,7 +125,7 @@ class Bot:
             if item.get("msg"):
                 data = await self.client.download_media(item["msg"], bytes)
             else:
-                url = await asyncio.to_thread(sources.og_image, item["url"])
+                url = item.get("image") or await asyncio.to_thread(sources.og_image, item["url"])
                 data = await asyncio.to_thread(sources.download, url) if url else None
             if data:
                 f = io.BytesIO(data); f.name = "photo.jpg"
@@ -174,7 +207,7 @@ async def run(preview=False):
     if preview:
         for src in config.SOURCES:
             try:
-                await (bot.poll_tg(src) if src["kind"] == "tg" else bot.poll_rss(src))
+                await bot.poll(src)
             except Exception as e:
                 log.warning("[%s] ошибка: %s", src["id"], e)
         pub = asyncio.create_task(bot.publisher())
