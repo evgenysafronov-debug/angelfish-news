@@ -44,7 +44,7 @@ SOURCES = [
     {"id": "ucn",        "name": "Undercurrent News", "kind": "rss",  "lang": "en", "url": "https://www.undercurrentnews.com/feed/"},
     {"id": "seafoodsrc", "name": "SeafoodSource",     "kind": "html", "lang": "en", "url": "https://www.seafoodsource.com/news",
      "link": r"^(?:https://www\.seafoodsource\.com)?/news/(?:[a-z0-9]+-){4,}[a-z0-9]+/?$"},
-    {"id": "globefish",  "name": "FAO GLOBEFISH",     "kind": "html", "lang": "en", "url": "https://www.fao.org/in-action/globefish/news-events/news/en",
+    {"id": "globefish",  "name": "FAO GLOBEFISH",     "kind": "html", "lang": "en", "url": "https://www.fao.org/in-action/globefish/news-events/news/GetContent/1/en/",
      "link": r"/in-action/globefish/news-events/news/news-detail/[^\"'/?#]+/en"},
     {"id": "vasep",      "name": "VASEP",             "kind": "html", "lang": "en", "url": "https://seafood.vasep.com.vn/total-seafood-trade/news",
      "link": r"/news/[a-z0-9-]+-\d+\.html"},
@@ -60,7 +60,7 @@ SOURCES = [
      "link": r"/(?:content/[^\"'?#<>\s]{15,}|node/\d+)"},
     {"id": "thuysan",    "name": "Thủy sản Việt Nam", "kind": "rss",  "lang": "vi", "url": "https://thuysanvietnam.com.vn/feed/"},
     {"id": "kkp",        "name": "KKP Indonesia",     "kind": "html", "lang": "id", "url": "https://www.kkp.go.id/news.html",
-     "link": r"/news/news-detail/[^\"'?#<>\s]+\.html"},
+     "link": r"news/news-detail/[^\"'?#<>\s]+\.html"},
     {"id": "cappma",     "name": "CAPPMA",            "kind": "html", "lang": "zh", "url": "https://www.cappma.org.cn/more.php?pid=1&ty=11",
      "link": r"view\.php\?id=\d+"},
 ]
