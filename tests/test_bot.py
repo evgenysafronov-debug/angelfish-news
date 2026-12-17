@@ -57,6 +57,24 @@ class Logic(unittest.TestCase):
         art = sources.parse_article("<title>Login</title><p>" + "x" * 80 + "</p>", "https://s.vn/news/a-1.html", src, "Shrimp prices up")
         self.assertEqual(art["title"], "Shrimp prices up"); self.assertEqual(art["text"], "")
 
+    def test_old_links_below_seen_are_not_posted(self):
+        src = {"id": "h", "name": "H", "kind": "html", "lang": "en", "url": "https://h.com/list", "link": r"/a/\d+$"}
+        page = "".join(f'<a href="/a/{n}">News {n}</a>' for n in range(40, 0, -1))   # 40 = самая новая
+        b = server.Bot.__new__(server.Bot)
+        b.preview = False; b.queue = asyncio.Queue()
+        b.st = {"seen": [f"h:https://h.com/a/{n}" for n in range(40, 20, -1)], "init": ["h"], "titles": []}
+        orig = sources.fetch
+        sources.fetch = lambda url, timeout=25: page if url.endswith("list") else "<title>Big news headline here</title><p>" + "t" * 80 + "</p>"
+        old_save = store.save; store.save = lambda st: None
+        try:
+            asyncio.run(b.poll_html(src))
+            self.assertEqual(b.queue.qsize(), 0)                    # 20 старых снизу только запомнены
+            page = '<a href="/a/42">News 42</a><a href="/a/41">News 41</a>' + page
+            asyncio.run(b.poll_html(src))
+            self.assertEqual(b.queue.qsize(), 2)                    # а две новые сверху — в очередь
+        finally:
+            sources.fetch = orig; store.save = old_save
+
     def test_dup(self):
         self.assertTrue(store.is_dup("Вылов минтая в России вырос на 5%", ["Вылов минтая вырос на 5% в России"]))
         self.assertFalse(store.is_dup("Цены на сельдь снизились", ["Вылов минтая вырос"]))
@@ -151,7 +169,7 @@ class Html(unittest.TestCase):
                 bot = server.Bot(FakeClient({}))
                 await bot.poll_html(SRC_HTML)              # первый запуск — только запоминает
                 self.assertEqual(bot.queue.qsize(), 0)
-                pages["list"] = LIST_PAGE + '<a href="/news/norway-cod-quota-cut-again-for-2027-season">C</a>'
+                pages["list"] = '<a href="/news/norway-cod-quota-cut-again-for-2027-season">C</a>' + LIST_PAGE   # новые — сверху
                 await bot.poll_html(SRC_HTML)
                 self.assertEqual(bot.queue.qsize(), 1)
                 item = await bot.queue.get()
