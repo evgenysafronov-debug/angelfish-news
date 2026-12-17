@@ -34,6 +34,7 @@ RSS_POLL_SEC = 120        # как часто проверять RSS-ленты
 HTML_POLL_SEC = 300       # как часто проверять страницы новостей сайтов
 MIN_GAP_SEC = 45          # минимальная пауза между постами
 MAX_AGE_HOURS = 48        # старее — не публикуем
+MAX_NEW_PER_POLL = 5      # html-источник: не больше 5 самых свежих за проход
 DIGEST_HOUR_MSK = 20      # после этого часа — дайджест дня
 DIGEST_MIN_ITEMS = 3
 
@@ -67,6 +68,4 @@ SOURCES = [
      "link": r"view\.php\?id=\d+"},
     {"id": "wsshanghai", "name": "World Seafood Shanghai", "kind": "html", "lang": "zh", "url": "https://www.worldseafoodshanghai.com/xinwendongtai/",
      "link": r"/xinwenmeiti/\d+\.html$"},
-    {"id": "fishfirst",  "name": "FishFirst",         "kind": "html", "lang": "zh", "url": "https://www.fishfirst.cn/",
-     "link": r"^(?:https?://(?:www\.)?fishfirst\.cn)?/?(?:[^\"'#<>\s:?]*\d{3,}[^\"'#<>\s:?/]*\.s?html?|[^\"'#<>\s:]*\?(?:[^\"'#<>\s]*&)?(?:id|aid|newsid|articleid)=\d+)$"},
 ]

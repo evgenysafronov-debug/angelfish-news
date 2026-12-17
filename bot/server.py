@@ -69,14 +69,19 @@ class Bot:
             log.warning("[%s] на странице не нашлось ссылок на новости", src["id"])
         if self.preview:
             links = links[:1]
-        for url, hint in reversed(links):                # сначала более старые
+        # Список идёт от новых к старым: всё, что ниже первой уже виденной ссылки, — старое, только запоминаем.
+        seen_pos = [i for i, (u, _) in enumerate(links) if f"{src['id']}:{u}" in self.st["seen"]]
+        cut = seen_pos[0] if seen_pos else len(links)
+        for i, (url, hint) in reversed(list(enumerate(links))):   # сначала более старые
             uid = f"{src['id']}:{url}"
             if not self.preview:
                 if uid in self.st["seen"]:
                     continue
                 self.st["seen"].append(uid)
-                if first:
-                    continue                             # первый запуск: старое только запоминаем
+                if first or i > cut:
+                    continue                             # первый запуск или старая ссылка ниже виденных: только запоминаем
+                if i >= config.MAX_NEW_PER_POLL:
+                    continue                             # за один раз не больше N самых свежих
             try:
                 art = sources.parse_article(await asyncio.to_thread(sources.fetch, url), url, src, hint)
             except Exception as e:
@@ -89,7 +94,8 @@ class Bot:
             art["msg"] = None
             await self.queue.put(art)
         if first:
-            self.st["init"].append(src["id"]); store.save(self.st)
+            self.st["init"].append(src["id"])
+        store.save(self.st)
 
     async def poll(self, src):
         kind = src["kind"]
