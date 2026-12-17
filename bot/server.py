@@ -69,19 +69,28 @@ class Bot:
             log.warning("[%s] на странице не нашлось ссылок на новости", src["id"])
         if self.preview:
             links = links[:1]
+        anyorder = src.get("anyorder")                   # порталы, где новости не по порядку: судим по дате в адресе
         # Список идёт от новых к старым: всё, что ниже первой уже виденной ссылки, — старое, только запоминаем.
         seen_pos = [i for i, (u, _) in enumerate(links) if f"{src['id']}:{u}" in self.st["seen"]]
         cut = seen_pos[0] if seen_pos else len(links)
+        taken = 0
         for i, (url, hint) in reversed(list(enumerate(links))):   # сначала более старые
             uid = f"{src['id']}:{url}"
             if not self.preview:
                 if uid in self.st["seen"]:
                     continue
+                if anyorder and not first and taken >= config.ANYORDER_MAX_PER_POLL:
+                    continue                             # остальное — в следующий проход, не запоминаем
                 self.st["seen"].append(uid)
-                if first or i > cut:
-                    continue                             # первый запуск или старая ссылка ниже виденных: только запоминаем
-                if i >= config.MAX_NEW_PER_POLL:
-                    continue                             # за один раз не больше N самых свежих
+                if first:
+                    continue                             # первый запуск: старое только запоминаем
+                if anyorder:
+                    ud = sources.url_date(url)
+                    if ud and datetime.now(timezone.utc) - ud > timedelta(hours=config.MAX_AGE_HOURS):
+                        continue
+                    taken += 1
+                elif i > cut or i >= config.MAX_NEW_PER_POLL:
+                    continue                             # ниже виденных или не из 5 самых свежих: только запоминаем
             try:
                 art = sources.parse_article(await asyncio.to_thread(sources.fetch, url), url, src, hint)
             except Exception as e:
@@ -90,6 +99,9 @@ class Bot:
                 log.info("[%s] без заголовка: %s", src["id"], url); continue
             if art["date"] and datetime.now(timezone.utc) - art["date"] > timedelta(hours=config.MAX_AGE_HOURS):
                 log.info("[%s] старая (%s): %s", src["id"], art["date"].date(), art["title"][:60]); continue
+            words = {"fishery": config.FISHERY_WORDS_ZH}.get(src.get("keywords"))
+            if words and not sources.matches_keywords(art, words):
+                log.info("[%s] не про рыбу: %s", src["id"], art["title"][:60]); continue
             log.info("[%s] новая: %s", src["id"], art["title"][:70])
             art["msg"] = None
             await self.queue.put(art)

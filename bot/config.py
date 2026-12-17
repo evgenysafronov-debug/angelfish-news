@@ -39,8 +39,28 @@ DIGEST_HOUR_MSK = 20      # после этого часа — дайджест 
 DIGEST_MIN_ITEMS = 3
 
 SITE = ("Ангелфиш", "https://angelfish.ru")
+ANYORDER_MAX_PER_POLL = 15  # госсайты КНР: не больше 15 статей за проход
+
+# Фильтр для общих агросайтов КНР: берём новость, только если в ней есть одно из слов.
+# Список 1 — рыба и морепродукты, список 2 — промысел и рынок (присланы Таней, 17.12).
+FISH_WORDS_ZH = [
+    "大麻哈鱼", "鲑鱼", "扇贝", "海鲷", "金头鲷", "鱿鱼", "比目鱼", "银鲑", "蛤蜊", "花蛤", "对虾", "虾",
+    "斑节对虾", "南美白对虾", "旗鱼", "油鱼", "贻贝", "狭鳕", "海鲈鱼", "章鱼", "大比目鱼", "大西洋鲑",
+    "鲈鱼", "欧洲海鲈", "鲭鱼", "罗非鱼", "金枪鱼", "鳗鱼", "鳟鱼", "无须鳕", "新西兰蓝尖尾无须鳕", "鱼", "水产品",
+]
+MARKET_WORDS_ZH = [
+    "水产养殖", "捕捞量下降", "产量下降", "禁止捕捞", "禁渔", "休渔期", "伏季休渔", "开捕", "开渔", "结束休渔",
+    "捕捞量增加", "鱼类资源减少", "原料短缺", "供应增加", "供应减少", "价格上涨", "价格下跌", "批发价格",
+    "出口价格", "进口", "出口", "库存", "水产品加工", "价格预测",
+]
+# Общие рыночные слова («импорт», «рост цен») есть почти в каждой агроновости, поэтому одних их мало:
+# нужна рыба/морепродукты (список 1) или чисто рыбный термин из списка 2.
+FISHERY_WORDS_ZH = FISH_WORDS_ZH + ["水产养殖", "捕捞", "禁渔", "休渔", "开捕", "开渔", "鱼类资源", "水产品加工", "渔业"]
 
 # kind: rss — RSS-лента; html — страница со списком новостей (link — шаблон ссылок на статьи); tg — Telegram-канал
+# Ссылки на статьи китайских госсайтов (TRS: t20261217_123.htm; JCMS: /art/2026/12/17/art_1_2.html; Гуандун: /content/post_1.html)
+GOV_CN_LINK = r"(?:t20\d{6}_\d+\.s?html?|/art/20\d\d/\d{1,2}/\d{1,2}/art_\d+_\d+\.html|/content/post_\d+\.html|/20\d{6}/[0-9a-f]{16,}\.s?html?)$"
+
 SOURCES = [
     {"id": "ucn",        "name": "Undercurrent News", "kind": "rss",  "lang": "en", "url": "https://www.undercurrentnews.com/feed/"},
     {"id": "seafoodsrc", "name": "SeafoodSource",     "kind": "html", "lang": "en", "url": "https://www.seafoodsource.com/news",
@@ -68,4 +88,22 @@ SOURCES = [
      "link": r"view\.php\?id=\d+"},
     {"id": "wsshanghai", "name": "World Seafood Shanghai", "kind": "html", "lang": "zh", "url": "https://www.worldseafoodshanghai.com/xinwendongtai/",
      "link": r"/xinwenmeiti/\d+\.html$"},
+    {"id": "moa", "name": "Минсельхоз КНР", "kind": "html", "lang": "zh", "url": "https://www.moa.gov.cn/", "anyorder": True, "same_host": True,
+     "keywords": "fishery", "link": GOV_CN_LINK},
+    {"id": "moayyj", "name": "Минсельхоз КНР, рыболовство", "kind": "html", "lang": "zh", "url": "https://yyj.moa.gov.cn/", "anyorder": True, "same_host": True,
+     "keywords": "fishery", "link": GOV_CN_LINK},
+    {"id": "agricn", "name": "Agri.cn", "kind": "html", "lang": "zh", "url": "https://www.agri.cn/", "anyorder": True, "same_host": True,
+     "keywords": "fishery", "link": GOV_CN_LINK},
+    {"id": "sd", "name": "Агродепартамент Шаньдуна", "kind": "html", "lang": "zh", "url": "https://nync.shandong.gov.cn/", "anyorder": True, "same_host": True,
+     "keywords": "fishery", "link": GOV_CN_LINK},
+    {"id": "zj", "name": "Агродепартамент Чжэцзяна", "kind": "html", "lang": "zh", "url": "https://nynct.zj.gov.cn/", "anyorder": True, "same_host": True,
+     "keywords": "fishery", "link": GOV_CN_LINK},
+    {"id": "ln", "name": "Агродепартамент Ляонина", "kind": "html", "lang": "zh", "url": "https://nync.ln.gov.cn/", "anyorder": True, "same_host": True,
+     "keywords": "fishery", "link": GOV_CN_LINK},
+    {"id": "fj", "name": "Агродепартамент Фуцзяни", "kind": "html", "lang": "zh", "url": "https://nynct.fujian.gov.cn/", "anyorder": True, "same_host": True,
+     "keywords": "fishery", "link": GOV_CN_LINK},
+    {"id": "gd", "name": "Агродепартамент Гуандуна", "kind": "html", "lang": "zh", "url": "https://dara.gd.gov.cn/", "anyorder": True, "same_host": True,
+     "keywords": "fishery", "link": GOV_CN_LINK},
+    {"id": "hn", "name": "Агродепартамент Хайнаня", "kind": "html", "lang": "zh", "url": "https://agri.hainan.gov.cn/", "anyorder": True, "same_host": True,
+     "keywords": "fishery", "link": GOV_CN_LINK},
 ]

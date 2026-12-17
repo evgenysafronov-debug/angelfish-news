@@ -132,6 +132,8 @@ def list_items(page, src, limit=40):
         if not re.search(src["link"], href):
             continue
         url = urllib.parse.urljoin(src["url"], href).split("#")[0]
+        if src.get("same_host") and urllib.parse.urlsplit(url).netloc != urllib.parse.urlsplit(src["url"]).netloc:
+            continue
         text = strip_tags(m.group(2) or "").replace("\n", " ").strip()
         if url not in seen:
             seen[url] = len(out); out.append([url, text])
@@ -151,17 +153,17 @@ def _meta(page, *names):
 
 def parse_article(page, url, src, hint=""):
     """Заголовок, текст, дата и картинка статьи. hint — заголовок со страницы-списка, если статья закрыта или без заголовка."""
-    title = _meta(page, "og:title", "twitter:title")
+    title = _meta(page, "og:title", "twitter:title", "ArticleTitle")
     if not title:
         m = re.search(r"<h1[^>]*>(.*?)</h1>", page, re.S | re.I) or re.search(r"<title[^>]*>(.*?)</title>", page, re.S | re.I)
         title = strip_tags(m.group(1)) if m else ""
     body = re.sub(r"<(script|style|nav|header|footer|aside)\b.*?</\1>", " ", page, flags=re.S | re.I)
     paras = [strip_tags(p) for p in re.findall(r"<p\b[^>]*>(.*?)</p>", body, re.S | re.I)]
-    paras = [p for p in paras if len(p) > 60]
+    paras = [p for p in paras if len(p) > (20 if src.get("lang") in ("zh", "ja", "ko") else 60)]
     desc = _meta(page, "og:description", "description")
     text = "\n".join(([desc] if desc else []) + paras)[:5000]
     dt = None
-    raw = _meta(page, "article:published_time", "og:updated_time", "date", "pubdate")
+    raw = _meta(page, "article:published_time", "og:updated_time", "date", "pubdate", "publishdate", "firstpublishedtime")
     if raw:
         try:
             dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
@@ -171,10 +173,29 @@ def parse_article(page, url, src, hint=""):
             dt = None
     title = strip_tags(title)
     locked = re.search(r"\b(log ?in|sign ?in|đăng nhập|access denied)\b", title, re.I) is not None
-    if hint and (locked or len(title) < 12 or title.lower() == src["name"].lower()):
+    short = 4 if src.get("lang") in ("zh", "ja", "ko") else 12
+    if hint and (locked or len(title) < short or title.lower() == src["name"].lower()):
         title = hint
         if locked:
             text = ""
     return {"uid": f"{src['id']}:{url}", "source": src["id"], "source_name": src["name"], "lang": src["lang"],
             "title": title[:250], "text": text, "url": url, "date": dt,
             "image": _meta(page, "og:image", "twitter:image") or None}
+
+
+def url_date(url):
+    """Дата из адреса статьи китайских госсайтов: .../t20261217_123.htm, /art/2026/12/17/art_..., /202612/..."""
+    m = re.search(r"t(20\d\d)(\d\d)(\d\d)_\d+|/art/(20\d\d)/(\d{1,2})/(\d{1,2})/|/(20\d\d)(\d\d)(\d\d)/", url)
+    if not m:
+        return None
+    y, mo, d = [g for g in m.groups() if g][:3]
+    try:
+        return datetime(int(y), int(mo), int(d), tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def matches_keywords(item, words):
+    """Есть ли в заголовке или тексте хотя бы одно слово из списка."""
+    hay = (item.get("title") or "") + "\n" + (item.get("text") or "")
+    return any(w in hay for w in words)
