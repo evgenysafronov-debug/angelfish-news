@@ -8,9 +8,19 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 
 
 def fetch(url, timeout=25):
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "ru,en"})
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "en,ru;q=0.8",
+                                               "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode("utf-8", "replace")
+        raw = r.read()
+        cs = r.headers.get_content_charset()
+    if not cs:
+        m = re.search(rb'<meta[^>]+charset=["\']?([\w-]+)', raw[:4000], re.I) or re.search(rb'encoding=["\']([\w-]+)', raw[:200])
+        cs = m.group(1).decode() if m else "utf-8"
+    cs = {"gb2312": "gb18030", "gbk": "gb18030"}.get(cs.lower(), cs)
+    try:
+        return raw.decode(cs, "replace")
+    except LookupError:
+        return raw.decode("utf-8", "replace")
 
 
 def strip_tags(s):
@@ -109,17 +119,25 @@ def download(url, limit=10_000_000):
     return data if len(data) <= limit else None
 
 
-def list_links(page, src):
+def list_links(page, src, limit=40):
     """Ссылки на статьи со страницы-списка (по шаблону src['link']), без повторов, в порядке появления."""
-    seen, out = set(), []
-    for m in re.finditer(r'href=["\']([^"\']+)["\']', page):
-        href = html.unescape(m.group(1))
+    return [u for u, _ in list_items(page, src, limit)]
+
+
+def list_items(page, src, limit=40):
+    """То же, что list_links, но вместе с текстом ссылки (заголовком на странице-списке)."""
+    seen, out = {}, []
+    for m in re.finditer(r'<a\b[^>]*?href=["\']([^"\']+)["\'][^>]*>(.*?)</a>|href=["\']([^"\']+)["\']', page, re.S | re.I):
+        href = html.unescape(m.group(1) or m.group(3))
         if not re.search(src["link"], href):
             continue
         url = urllib.parse.urljoin(src["url"], href).split("#")[0]
+        text = strip_tags(m.group(2) or "").replace("\n", " ").strip()
         if url not in seen:
-            seen.add(url); out.append(url)
-    return out[:20]
+            seen[url] = len(out); out.append([url, text])
+        elif text and len(text) > len(out[seen[url]][1]):
+            out[seen[url]][1] = text
+    return [tuple(x) for x in out[:limit]]
 
 
 def _meta(page, *names):
@@ -131,8 +149,8 @@ def _meta(page, *names):
     return ""
 
 
-def parse_article(page, url, src):
-    """Заголовок, текст, дата и картинка статьи."""
+def parse_article(page, url, src, hint=""):
+    """Заголовок, текст, дата и картинка статьи. hint — заголовок со страницы-списка, если статья закрыта или без заголовка."""
     title = _meta(page, "og:title", "twitter:title")
     if not title:
         m = re.search(r"<h1[^>]*>(.*?)</h1>", page, re.S | re.I) or re.search(r"<title[^>]*>(.*?)</title>", page, re.S | re.I)
@@ -151,6 +169,12 @@ def parse_article(page, url, src):
                 dt = dt.replace(tzinfo=timezone.utc)
         except Exception:
             dt = None
+    title = strip_tags(title)
+    locked = re.search(r"\b(log ?in|sign ?in|đăng nhập|access denied)\b", title, re.I) is not None
+    if hint and (locked or len(title) < 12 or title.lower() == src["name"].lower()):
+        title = hint
+        if locked:
+            text = ""
     return {"uid": f"{src['id']}:{url}", "source": src["id"], "source_name": src["name"], "lang": src["lang"],
-            "title": strip_tags(title)[:250], "text": text, "url": url, "date": dt,
+            "title": title[:250], "text": text, "url": url, "date": dt,
             "image": _meta(page, "og:image", "twitter:image") or None}

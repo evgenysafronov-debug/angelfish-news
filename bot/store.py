@@ -21,10 +21,27 @@ def save(st):
     os.replace(tmp, config.STATE)
 
 
+_CJK = r"\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af"
+
+
 def _words(s):
-    return {w[:6] for w in re.findall(r"[a-zа-яё0-9]{4,}", s.lower())}
+    """Слова заголовка для сравнения. Латиница/кириллица/вьетнамский — слова от 3 букв (первые 6 букв),
+    китайский/японский/корейский — пары соседних иероглифов. Числа не учитываются (годы дают ложные дубли)."""
+    s = (s or "").lower()
+    out = set()
+    for run in re.findall("[%s]+" % _CJK, s):
+        out |= {run[i:i + 2] for i in range(len(run) - 1)}
+    rest = re.sub("[%s]+" % _CJK, " ", s)
+    out |= {w[:6] for w in re.findall(r"[^\W\d_]{3,}", rest)}
+    return out
 
 
 def is_dup(title, titles, thr=0.5):
     a = _words(title)
-    return any(a and (b := _words(t)) and len(a & b) / len(a | b) >= thr for t in titles)
+    if len(a) < 4:
+        return False
+    for t in titles:
+        b = _words(t)
+        if len(b) >= 4 and len(a & b) / len(a | b) >= thr:
+            return True
+    return False

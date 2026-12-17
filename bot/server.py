@@ -64,12 +64,12 @@ class Bot:
     async def poll_html(self, src):
         first = src["id"] not in self.st["init"] and not self.preview
         page = await asyncio.to_thread(sources.fetch, src["url"])
-        links = sources.list_links(page, src)
+        links = sources.list_items(page, src)
         if not links:
             log.warning("[%s] на странице не нашлось ссылок на новости", src["id"])
         if self.preview:
             links = links[:1]
-        for url in reversed(links):                      # сначала более старые
+        for url, hint in reversed(links):                # сначала более старые
             uid = f"{src['id']}:{url}"
             if not self.preview:
                 if uid in self.st["seen"]:
@@ -78,13 +78,14 @@ class Bot:
                 if first:
                     continue                             # первый запуск: старое только запоминаем
             try:
-                art = sources.parse_article(await asyncio.to_thread(sources.fetch, url), url, src)
+                art = sources.parse_article(await asyncio.to_thread(sources.fetch, url), url, src, hint)
             except Exception as e:
                 log.info("[%s] статья не открылась: %s", src["id"], e); continue
             if not art["title"]:
-                continue
+                log.info("[%s] без заголовка: %s", src["id"], url); continue
             if art["date"] and datetime.now(timezone.utc) - art["date"] > timedelta(hours=config.MAX_AGE_HOURS):
-                continue
+                log.info("[%s] старая (%s): %s", src["id"], art["date"].date(), art["title"][:60]); continue
+            log.info("[%s] новая: %s", src["id"], art["title"][:70])
             art["msg"] = None
             await self.queue.put(art)
         if first:
@@ -105,18 +106,19 @@ class Bot:
 
     # ---------- публикация ----------
     async def build(self, item):
+        sid = item.get("source", "?")
         if store.is_dup(item["title"], self.st["titles"]):
-            log.info("дубль: %s", item["title"][:70]); return None
+            log.info("[%s] дубль: %s", sid, item["title"][:70]); return None
         try:
             rw = await asyncio.to_thread(llm.rewrite, item) or llm.fallback(item)
         except Exception as e:
-            log.warning("ИИ недоступен (%s)", e)
+            log.warning("[%s] ИИ недоступен (%s): %s", sid, e, item["title"][:60])
             rw = llm.fallback(item)
         self.st["titles"].append(item["title"])
         if rw["skip"]:
-            log.info("пропуск: %s", item["title"][:70]); return None
+            log.info("[%s] пропуск ИИ: %s", sid, item["title"][:70]); return None
         if rw["title"] and store.is_dup(rw["title"], self.st["titles"][:-1]):
-            return None
+            log.info("[%s] дубль по переводу: %s", sid, rw["title"][:70]); return None
         self.st["titles"].append(rw["title"] or item["title"])
         return rw["title"] or item["title"], style.render(rw["post"]) + style.footer(item)
 

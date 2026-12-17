@@ -63,4 +63,10 @@ SOURCES = [
      "link": r"news/news-detail/[^\"'?#<>\s]+\.html"},
     {"id": "cappma",     "name": "CAPPMA",            "kind": "html", "lang": "zh", "url": "https://www.cappma.org.cn/more.php?pid=1&ty=11",
      "link": r"view\.php\?id=\d+"},
+    {"id": "cappma2",    "name": "CAPPMA",            "kind": "html", "lang": "zh", "url": "https://www.cappma.org.cn/more.php?pid=66&ty=227",
+     "link": r"view\.php\?id=\d+"},
+    {"id": "wsshanghai", "name": "World Seafood Shanghai", "kind": "html", "lang": "zh", "url": "https://www.worldseafoodshanghai.com/xinwendongtai/",
+     "link": r"/xinwenmeiti/\d+\.html$"},
+    {"id": "fishfirst",  "name": "FishFirst",         "kind": "html", "lang": "zh", "url": "https://www.fishfirst.cn/",
+     "link": r"^(?:https?://(?:www\.)?fishfirst\.cn)?/?(?:[^\"'#<>\s:?]*\d{3,}[^\"'#<>\s:?/]*\.s?html?|[^\"'#<>\s:]*\?(?:[^\"'#<>\s]*&)?(?:id|aid|newsid|articleid)=\d+)$"},
 ]
