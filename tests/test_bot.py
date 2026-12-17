@@ -75,6 +75,30 @@ class Logic(unittest.TestCase):
         finally:
             sources.fetch = orig; store.save = old_save
 
+    def test_gov_cn_keywords_and_dates(self):
+        src = next(x for x in config.SOURCES if x["id"] == "moa")
+        today = datetime.now(timezone.utc).strftime("%Y%m%d"); ym = today[:6]
+        page = (f'<a href="./xw/zxfb/{ym}/t{today}_1.htm">渔业</a><a href="/xw/zwdt/202204/t20220415_2.htm">旧</a>'
+                f'<a href="https://other.gov.cn/x/{ym}/t{today}_3.htm">外</a><a href="./xw/zxfb/{ym}/t{today}_4.htm">猪</a>')
+        self.assertEqual([u for u, _ in sources.list_items(page, src)],
+                         [f"https://www.moa.gov.cn/xw/zxfb/{ym}/t{today}_1.htm", "https://www.moa.gov.cn/xw/zwdt/202204/t20220415_2.htm",
+                          f"https://www.moa.gov.cn/xw/zxfb/{ym}/t{today}_4.htm"])
+        self.assertEqual(sources.url_date("https://a/b/202204/t20220415_2.htm").year, 2022)
+        arts = {"1": '<meta name="ArticleTitle" content="福建对虾出口价格上涨"><meta name="PubDate" content="%s 10:00:00"><p>今年南美白对虾出口增加，养殖户收益提高。</p>',
+                "4": '<meta name="ArticleTitle" content="生猪价格上涨"><meta name="PubDate" content="%s 10:00:00"><p>生猪出口和进口价格变化，库存增加明显。</p>'}
+        b = server.Bot.__new__(server.Bot); b.preview = False; b.queue = asyncio.Queue()
+        b.st = {"seen": [], "init": ["moa"], "titles": []}
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        orig, old_save = sources.fetch, store.save
+        sources.fetch = lambda url, timeout=25: page if url.endswith(".cn/") else arts[url.rsplit("_", 1)[1].split(".")[0]] % day
+        store.save = lambda st: None
+        try:
+            asyncio.run(b.poll_html(src))
+            self.assertEqual(b.queue.qsize(), 1)                    # старая 2022 и свинина отсеяны
+            self.assertIn("对虾", b.queue.get_nowait()["title"])
+        finally:
+            sources.fetch, store.save = orig, old_save
+
     def test_dup(self):
         self.assertTrue(store.is_dup("Вылов минтая в России вырос на 5%", ["Вылов минтая вырос на 5% в России"]))
         self.assertFalse(store.is_dup("Цены на сельдь снизились", ["Вылов минтая вырос"]))
