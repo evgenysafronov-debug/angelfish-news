@@ -1,11 +1,26 @@
 """Постоянная работа на сервере: python -m bot.server
 Превью 3 свежих постов в «Избранное»: python -m bot.server preview"""
-import asyncio, io, logging, sys
+import asyncio, functools, io, logging, sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from telethon import TelegramClient
 from . import config, llm, sources, store, style
 
 log = logging.getLogger("fish")
+
+# Отдельные пулы потоков: медленные сайты (их много) не должны забирать потоки у публикации.
+NET = ThreadPoolExecutor(max_workers=32, thread_name_prefix="net")
+PUB = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pub")
+
+
+async def net(fn, *args, timeout=120):
+    loop = asyncio.get_running_loop()
+    return await asyncio.wait_for(loop.run_in_executor(NET, functools.partial(fn, *args)), timeout)
+
+
+async def pub(fn, *args, timeout=150):
+    loop = asyncio.get_running_loop()
+    return await asyncio.wait_for(loop.run_in_executor(PUB, functools.partial(fn, *args)), timeout)
 MSK = timezone(timedelta(hours=3))
 
 
@@ -50,7 +65,7 @@ class Bot:
 
     async def poll_rss(self, src):
         first = src["id"] not in self.st["init"] and not self.preview
-        page = await asyncio.to_thread(sources.fetch, src["url"])
+        page = await net(sources.fetch, src["url"])
         items = sorted(sources.parse_rss(page, src), key=lambda x: x["date"] or datetime.now(timezone.utc))
         if self.preview:
             items = items[-1:]
@@ -63,7 +78,7 @@ class Bot:
 
     async def poll_html(self, src):
         first = src["id"] not in self.st["init"] and not self.preview
-        page = await asyncio.to_thread(sources.fetch, src["url"])
+        page = await net(sources.fetch, src["url"])
         links = sources.list_items(page, src)
         if not links:
             log.warning("[%s] на странице не нашлось ссылок на новости", src["id"])
@@ -92,7 +107,7 @@ class Bot:
                 elif i > cut or i >= config.MAX_NEW_PER_POLL:
                     continue                             # ниже виденных или не из 5 самых свежих: только запоминаем
             try:
-                art = sources.parse_article(await asyncio.to_thread(sources.fetch, url), url, src, hint)
+                art = sources.parse_article(await net(sources.fetch, url), url, src, hint)
             except Exception as e:
                 log.info("[%s] статья не открылась: %s", src["id"], e); continue
             if not art["title"]:
@@ -128,7 +143,7 @@ class Bot:
         if store.is_dup(item["title"], self.st["titles"]):
             log.info("[%s] дубль: %s", sid, item["title"][:70]); return None
         try:
-            rw = await asyncio.to_thread(llm.rewrite, item) or llm.fallback(item)
+            rw = await pub(llm.rewrite, item) or llm.fallback(item)
         except Exception as e:
             log.warning("[%s] ИИ недоступен (%s): %s", sid, e, item["title"][:60])
             rw = llm.fallback(item)
@@ -145,8 +160,8 @@ class Bot:
             if item.get("msg"):
                 data = await self.client.download_media(item["msg"], bytes)
             else:
-                url = item.get("image") or await asyncio.to_thread(sources.og_image, item["url"])
-                data = await asyncio.to_thread(sources.download, url) if url else None
+                url = item.get("image") or await pub(sources.og_image, item["url"])
+                data = await pub(sources.download, url) if url else None
             if data:
                 f = io.BytesIO(data); f.name = "photo.jpg"
                 return f

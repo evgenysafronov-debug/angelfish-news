@@ -1,5 +1,5 @@
 """Сбор новостей: RSS и публичные Telegram-каналы."""
-import html, re, urllib.parse, urllib.request
+import html, re, time, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -7,11 +7,23 @@ from email.utils import parsedate_to_datetime
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 
 
-def fetch(url, timeout=25):
+def fetch(url, timeout=25, deadline=45, limit=6_000_000):
+    """Скачать страницу. deadline — общий предел в секундах: медленный сайт не должен вешать бота."""
+    t0 = time.monotonic()
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "en,ru;q=0.8",
                                                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        raw = r.read()
+        chunks, size = [], 0
+        while True:
+            if time.monotonic() - t0 > deadline:
+                raise TimeoutError(f"сайт отвечает дольше {deadline} с")
+            b = r.read1(65536)
+            if not b:
+                break
+            chunks.append(b); size += len(b)
+            if size > limit:
+                break
+        raw = b"".join(chunks)
         cs = r.headers.get_content_charset()
     if not cs:
         m = re.search(rb'<meta[^>]+charset=["\']?([\w-]+)', raw[:4000], re.I) or re.search(rb'encoding=["\']([\w-]+)', raw[:200])
