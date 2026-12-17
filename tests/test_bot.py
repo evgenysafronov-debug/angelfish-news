@@ -39,6 +39,24 @@ class Logic(unittest.TestCase):
         self.assertTrue(r["post"].startswith("{alert} <b>ЦЕНЫ ВЫРОСЛИ</b>"))
         self.assertTrue(llm.fallback({"lang": "en", "title": "x", "text": "x"})["skip"])
 
+    def test_dup_foreign(self):
+        vi = ["Ngành thủy sản hướng tới mục tiêu xuất khẩu 13 tỷ USD năm 2027",
+              "Vấn đề phân vùng và cấp phép khai thác thủy sản ở vùng biển miền Trung",
+              "Cần Thơ triển khai dự án thủy sản bền vững tại các vùng nuôi trọng điểm"]
+        zh = ["厄瓜多尔虾饲料扩产提速：BioMar首阶段产能提升37%至", "印度虾农被逼到“停养”边缘：成本倒挂难解，2027年投苗季"]
+        seen = []
+        for t in vi + zh:
+            self.assertFalse(store.is_dup(t, seen), t); seen.append(t)
+        self.assertTrue(store.is_dup("印度虾农被逼到停养边缘：成本倒挂难解", zh))
+        self.assertTrue(store.is_dup("Cần Thơ triển khai dự án thủy sản bền vững tại vùng nuôi trọng điểm", vi))
+
+    def test_list_items_and_locked_article(self):
+        src = {"id": "v", "name": "VASEP", "lang": "en", "url": "https://s.vn/shrimp/news", "link": r"/news/[a-z0-9-]+-\d+\.html"}
+        page = '<a href="/news/shrimp-prices-up-40079.html"><img src=x></a><a class="t" href="/news/shrimp-prices-up-40079.html">Shrimp prices up</a>'
+        self.assertEqual(sources.list_items(page, src), [("https://s.vn/news/shrimp-prices-up-40079.html", "Shrimp prices up")])
+        art = sources.parse_article("<title>Login</title><p>" + "x" * 80 + "</p>", "https://s.vn/news/a-1.html", src, "Shrimp prices up")
+        self.assertEqual(art["title"], "Shrimp prices up"); self.assertEqual(art["text"], "")
+
     def test_dup(self):
         self.assertTrue(store.is_dup("Вылов минтая в России вырос на 5%", ["Вылов минтая вырос на 5% в России"]))
         self.assertFalse(store.is_dup("Цены на сельдь снизились", ["Вылов минтая вырос"]))
@@ -96,6 +114,49 @@ class Flow(unittest.TestCase):
             self.assertEqual(target, "@fishchan")
             self.assertIn('emoji-id="5388561073022476329"', text)
             self.assertIn("https://t.me/fish_union/3", text)
+
+
+LIST_PAGE = """<a href="/news/oceanpick-targeting-uk-chippies-with-its-farmed-barramundi">A</a>
+<a href="/news/environment-sustainability">cat</a>
+<a href="https://www.seafoodsource.com/news/topsail-steamer-opens-internal-dtc-service-plans">B</a>
+<a href="/news/oceanpick-targeting-uk-chippies-with-its-farmed-barramundi">A again</a>"""
+ART = """<html><head><meta property="og:title" content="Chile salmon exports rise 12%">
+<meta property="og:description" content="Exports reached USD 6.1 billion.">
+<meta property="article:published_time" content="2026-12-10T08:00:00Z">
+<meta property="og:image" content="https://img.example/s.jpg"></head><body><nav><p>menu menu menu menu menu menu menu menu menu menu menu menu</p></nav>
+<p>Chilean salmon exports grew 12% in the first ten months of 2026, driven by demand in the US and Brazil.</p></body></html>"""
+SRC_HTML = {"id": "seafoodsrc", "name": "SeafoodSource", "kind": "html", "lang": "en",
+            "url": "https://www.seafoodsource.com/news", "link": config.SOURCES[1]["link"]}
+
+
+class Html(unittest.TestCase):
+    def test_list_links(self):
+        links = sources.list_links(LIST_PAGE, SRC_HTML)
+        self.assertEqual(links, ["https://www.seafoodsource.com/news/oceanpick-targeting-uk-chippies-with-its-farmed-barramundi",
+                                 "https://www.seafoodsource.com/news/topsail-steamer-opens-internal-dtc-service-plans"])
+
+    def test_article(self):
+        a = sources.parse_article(ART, "https://x/1", SRC_HTML)
+        self.assertEqual(a["title"], "Chile salmon exports rise 12%")
+        self.assertIn("USD 6.1 billion", a["text"]); self.assertIn("Brazil", a["text"]); self.assertNotIn("menu", a["text"])
+        self.assertEqual(a["image"], "https://img.example/s.jpg"); self.assertEqual(a["date"].year, 2026)
+
+    def test_html_flow(self):
+        with tempfile.TemporaryDirectory() as d:
+            config.STATE, config.DATA = os.path.join(d, "s.json"), d
+            pages = {"list": LIST_PAGE}
+            sources.fetch = lambda url, timeout=25: pages["list"] if url.endswith("/news") else ART.replace("2026-12-10T08:00:00Z", datetime.now(timezone.utc).isoformat())
+
+            async def scenario():
+                bot = server.Bot(FakeClient({}))
+                await bot.poll_html(SRC_HTML)              # первый запуск — только запоминает
+                self.assertEqual(bot.queue.qsize(), 0)
+                pages["list"] = LIST_PAGE + '<a href="/news/norway-cod-quota-cut-again-for-2027-season">C</a>'
+                await bot.poll_html(SRC_HTML)
+                self.assertEqual(bot.queue.qsize(), 1)
+                item = await bot.queue.get()
+                self.assertEqual(item["lang"], "en"); self.assertTrue(item["image"])
+            asyncio.run(scenario())
 
 
 if __name__ == "__main__":
